@@ -1,0 +1,41 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# OS & editor files
+.DS_Store
+*.swp
+.idea/
+.vscode/.ropeproject
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Expo & mobile builds
+mobile/.expo/
+mobile/dist/
+mobile/web-build/
+mobile/android/
+mobile/ios/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.apk
+*.aab
+
+# Backend builds & local DBs
+backend/dist/
+*.sqlite
+*.sqlite3
+*.db
+
+# Test coverage
+coverage/
