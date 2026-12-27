@@ -1,6 +1,14 @@
 import { useRouter } from 'expo-router';
-import React, { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 
 import { Card } from '@/components/card';
 import { VoluntaryCameraPreview } from '@/components/voluntary-camera-preview';
@@ -8,6 +16,7 @@ import { SNOOZE_OPTIONS_MINUTES } from '@/constants/defaults';
 import { MaxContentWidth, Radius, Spacing } from '@/constants/theme';
 import { useHydration } from '@/context/hydration-context';
 import { useTheme } from '@/hooks/use-theme';
+import { requestSkipOtp, verifySkipOtp } from '@/services/api';
 import type { SnoozeMinutes } from '@/types/hydration';
 
 export default function CheckInScreen() {
@@ -19,6 +28,16 @@ export default function CheckInScreen() {
   const [skipReason, setSkipReason] = useState('');
   const [previewOpened, setPreviewOpened] = useState(false);
 
+  // Optional Email OTP state (never blocks offline skip or closing the app!)
+  const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpMessage, setOtpMessage] = useState<{ text: string; isError: boolean } | null>(null);
+
+  const handlePreviewOpened = useCallback(() => {
+    setPreviewOpened(true);
+  }, []);
+
   const handleConfirmDrink = () => {
     logCheckIn(previewOpened ? 'camera_preview_confirmed' : 'reminder');
     router.back();
@@ -29,10 +48,70 @@ export default function CheckInScreen() {
     router.back();
   };
 
-  const handleSkip = () => {
-    skipReminder(skipReason);
+  const handleLocalSkip = (suffix?: string) => {
+    const base = skipReason.trim();
+    const combined = suffix ? (base ? `${base} (${suffix})` : suffix) : base || undefined;
+    skipReminder(combined);
     router.back();
   };
+
+  const handleRequestOtp = async () => {
+    if (!settings.otpEmail) {
+      setOtpMessage({
+        text: 'Add your email in Settings → Optional Accountability first, or skip offline below.',
+        isError: true,
+      });
+      return;
+    }
+
+    setOtpBusy(true);
+    setOtpMessage(null);
+    const result = await requestSkipOtp(settings.otpEmail);
+    setOtpBusy(false);
+
+    if (!result.ok) {
+      setOtpMessage({ text: result.error, isError: true });
+      return;
+    }
+
+    setOtpChallengeId(result.data.challengeId);
+    setOtpCode('');
+    setOtpMessage({
+      text:
+        result.data.deliveryProvider === 'dev_console'
+          ? 'Code generated in backend dev console (expires in 5 min).'
+          : `6-digit code sent to ${settings.otpEmail} (expires in 5 min).`,
+      isError: false,
+    });
+  };
+
+  const handleVerifyOtpAndSkip = async () => {
+    if (!otpChallengeId || !settings.otpEmail) {
+      return;
+    }
+    if (!/^\d{6}$/.test(otpCode.trim())) {
+      setOtpMessage({ text: 'Enter the 6-digit verification code.', isError: true });
+      return;
+    }
+
+    setOtpBusy(true);
+    setOtpMessage(null);
+    const result = await verifySkipOtp(otpChallengeId, settings.otpEmail, otpCode.trim());
+    setOtpBusy(false);
+
+    if (!result.ok) {
+      const remainingNote =
+        result.attemptsRemaining !== undefined
+          ? ` (${result.attemptsRemaining} attempts left)`
+          : '';
+      setOtpMessage({ text: `${result.error}${remainingNote}`, isError: true });
+      return;
+    }
+
+    handleLocalSkip('OTP verified');
+  };
+
+  const otpReady = settings.skipOtpEnabled && Boolean(settings.otpEmail);
 
   return (
     <ScrollView
@@ -48,13 +127,14 @@ export default function CheckInScreen() {
           </Text>
         </Card>
 
-        {/* Optional live camera preview (never records, saves, or uploads) */}
+        {/* Optional live camera preview (auto-opens when enabled in Settings; never records) */}
         <VoluntaryCameraPreview
           settingEnabled={settings.cameraPreviewEnabled}
-          onPreviewOpened={() => setPreviewOpened(true)}
+          autoOpen
+          onPreviewOpened={handlePreviewOpened}
         />
 
-        {/* Primary Confirm CTA */}
+        {/* Primary Confirm CTA — always unlocked */}
         <Pressable
           onPress={handleConfirmDrink}
           style={({ pressed }) => [
@@ -117,15 +197,89 @@ export default function CheckInScreen() {
                 ]}
               />
 
-              {settings.skipOtpEnabled && (
-                <Text style={[styles.otpNote, { color: theme.accentText }]}>
-                  Email OTP confirmation for skips will be connected in Phase 6. Local offline skip
-                  remains available right now.
+              {otpReady && (
+                <View style={styles.otpBox}>
+                  <Text style={[styles.otpNote, { color: theme.accentText }]}>
+                    Optional Email OTP enabled ({settings.otpEmail}). Offline skip stays available
+                    below.
+                  </Text>
+
+                  {otpMessage && (
+                    <Text
+                      style={[
+                        styles.otpFeedback,
+                        { color: otpMessage.isError ? theme.danger : theme.success },
+                      ]}>
+                      {otpMessage.text}
+                    </Text>
+                  )}
+
+                  {!otpChallengeId ? (
+                    <Pressable
+                      disabled={otpBusy}
+                      onPress={handleRequestOtp}
+                      style={[styles.otpBtn, { backgroundColor: theme.accentSoft }]}>
+                      {otpBusy ? (
+                        <ActivityIndicator size="small" color={theme.accent} />
+                      ) : (
+                        <Text style={[styles.otpBtnText, { color: theme.accentText }]}>
+                          Send Skip OTP Code
+                        </Text>
+                      )}
+                    </Pressable>
+                  ) : (
+                    <View style={styles.otpVerifyCol}>
+                      <TextInput
+                        value={otpCode}
+                        onChangeText={setOtpCode}
+                        placeholder="Enter 6-digit code"
+                        placeholderTextColor={theme.textMuted}
+                        keyboardType="number-pad"
+                        maxLength={6}
+                        style={[
+                          styles.reasonInput,
+                          {
+                            color: theme.text,
+                            borderColor: theme.border,
+                            backgroundColor: theme.background,
+                          },
+                        ]}
+                      />
+                      <View style={styles.snoozeRow}>
+                        <Pressable
+                          disabled={otpBusy}
+                          onPress={handleVerifyOtpAndSkip}
+                          style={[styles.otpVerifyBtn, { backgroundColor: theme.accent }]}>
+                          {otpBusy ? (
+                            <ActivityIndicator size="small" color={theme.onAccent} />
+                          ) : (
+                            <Text style={[styles.primaryBtnText, { color: theme.onAccent, fontSize: 14 }]}>
+                              Verify &amp; Skip
+                            </Text>
+                          )}
+                        </Pressable>
+                        <Pressable
+                          disabled={otpBusy}
+                          onPress={handleRequestOtp}
+                          style={[styles.resendBtn, { borderColor: theme.border }]}>
+                          <Text style={[styles.otpBtnText, { color: theme.textSecondary }]}>
+                            Resend
+                          </Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {settings.skipOtpEnabled && !settings.otpEmail && (
+                <Text style={[styles.otpNote, { color: theme.warning }]}>
+                  Save an email address in Settings to send skip OTP codes. Local skip works anytime.
                 </Text>
               )}
 
               <Pressable
-                onPress={handleSkip}
+                onPress={() => handleLocalSkip()}
                 style={({ pressed }) => [
                   styles.skipBtn,
                   {
@@ -133,7 +287,7 @@ export default function CheckInScreen() {
                   },
                 ]}>
                 <Text style={[styles.skipBtnText, { color: theme.danger }]}>
-                  Skip This Reminder
+                  {otpReady ? 'Skip Offline (No Internet)' : 'Skip This Reminder'}
                 </Text>
               </Pressable>
             </View>
@@ -179,33 +333,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     textAlign: 'center',
     lineHeight: 20,
-  },
-  cameraPlaceholder: {
-    borderStyle: 'dashed',
-    borderWidth: 1.5,
-    gap: Spacing.two,
-    alignItems: 'center',
-    paddingVertical: Spacing.four,
-    paddingHorizontal: Spacing.three,
-  },
-  cameraBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: Radius.pill,
-  },
-  cameraBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  cameraText: {
-    fontSize: 13,
-    textAlign: 'center',
-    lineHeight: 19,
-  },
-  cameraPrivacy: {
-    fontSize: 11,
-    textAlign: 'center',
-    lineHeight: 16,
   },
   primaryBtn: {
     paddingVertical: 16,
@@ -268,9 +395,44 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     fontSize: 14,
   },
+  otpBox: {
+    gap: Spacing.two,
+  },
   otpNote: {
     fontSize: 12,
     lineHeight: 17,
+  },
+  otpFeedback: {
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
+  },
+  otpBtn: {
+    paddingVertical: 11,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+  },
+  otpBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  otpVerifyCol: {
+    gap: Spacing.two,
+  },
+  otpVerifyBtn: {
+    flex: 1,
+    paddingVertical: 11,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resendBtn: {
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   skipBtn: {
     paddingVertical: 13,

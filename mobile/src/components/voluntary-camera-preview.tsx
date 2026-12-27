@@ -14,6 +14,7 @@ import { useTheme } from '@/hooks/use-theme';
 
 interface VoluntaryCameraPreviewProps {
   settingEnabled: boolean;
+  autoOpen?: boolean;
   onPreviewOpened?: () => void;
 }
 
@@ -24,19 +25,34 @@ interface VoluntaryCameraPreviewProps {
  * - Zero capture APIs called (no takePictureAsync, no recordAsync, no uploads).
  * - Audio is muted and Android RECORD_AUDIO is blocked in app.json.
  * - Immediately unmounts <CameraView> when closed, unfocused, or backgrounded.
+ * - Visual alignment guide is a voluntary positioning cue only — never gates check-in.
  */
 export function VoluntaryCameraPreview({
   settingEnabled,
+  autoOpen = true,
   onPreviewOpened,
 }: VoluntaryCameraPreviewProps) {
   const theme = useTheme();
   const [permission, requestPermission] = useCameraPermissions();
 
-  const [sessionExpanded, setSessionExpanded] = useState(false);
+  // Auto-open immediately when the user enabled camera preview in Settings
+  const [sessionExpanded, setSessionExpanded] = useState(settingEnabled && autoOpen);
   const [isScreenFocused, setIsScreenFocused] = useState(true);
   const [appState, setAppState] = useState<CameraAppState>(
     (AppState.currentState as CameraAppState) || 'active',
   );
+
+  // Sync default expansion if setting toggles while mounted
+  useEffect(() => {
+    setSessionExpanded(settingEnabled && autoOpen);
+  }, [settingEnabled, autoOpen]);
+
+  // Notify parent when auto-opened with granted permission
+  useEffect(() => {
+    if (settingEnabled && autoOpen && permission?.granted && isScreenFocused && appState === 'active') {
+      onPreviewOpened?.();
+    }
+  }, [settingEnabled, autoOpen, permission?.granted, isScreenFocused, appState, onPreviewOpened]);
 
   // Stop camera immediately whenever the Check-In screen loses navigation focus
   useFocusEffect(
@@ -71,11 +87,9 @@ export function VoluntaryCameraPreview({
   const handleOpenPreview = async () => {
     if (!permissionGranted && permission?.canAskAgain !== false) {
       const result = await requestPermission();
+      setSessionExpanded(true);
       if (result.granted) {
-        setSessionExpanded(true);
         onPreviewOpened?.();
-      } else {
-        setSessionExpanded(true);
       }
       return;
     }
@@ -93,7 +107,11 @@ export function VoluntaryCameraPreview({
         { backgroundColor: theme.backgroundElement, borderColor: theme.border },
       ]}>
       <View style={styles.headerRow}>
-        <View style={[styles.statusBadge, { backgroundColor: mountCamera ? theme.successSoft : theme.accentSoft }]}>
+        <View
+          style={[
+            styles.statusBadge,
+            { backgroundColor: mountCamera ? theme.successSoft : theme.accentSoft },
+          ]}>
           <Text
             style={[
               styles.statusBadgeText,
@@ -102,7 +120,7 @@ export function VoluntaryCameraPreview({
             {mountCamera ? 'Live Preview Active · No Recording' : 'Optional Camera Preview'}
           </Text>
         </View>
-        {sessionExpanded && (
+        {settingEnabled && sessionExpanded && (
           <Pressable onPress={() => setSessionExpanded(false)} hitSlop={8}>
             <Text style={[styles.toggleLink, { color: theme.accent }]}>Hide</Text>
           </Pressable>
@@ -119,7 +137,7 @@ export function VoluntaryCameraPreview({
       {uiMode === 'ready_collapsed' && (
         <View style={styles.centeredBlock}>
           <Text style={[styles.copy, { color: theme.textSecondary }]}>
-            Camera stays off until you tap below. No photo or video is ever captured.
+            Preview is hidden. Tap below to reopen your live mirror check-in.
           </Text>
           <Pressable
             onPress={handleOpenPreview}
@@ -139,7 +157,7 @@ export function VoluntaryCameraPreview({
           <Text style={[styles.copy, { color: theme.textSecondary }]}>
             {permission?.canAskAgain === false
               ? 'Camera permission is blocked in Android Settings. You can still confirm drinking water below.'
-              : 'Allow optional camera permission to show a live mirror preview while you drink water.'}
+              : 'Allow optional camera permission so Check-In can auto-open your live mirror preview.'}
           </Text>
           {permission?.canAskAgain === false && Platform.OS !== 'web' ? (
             <Pressable
@@ -171,21 +189,23 @@ export function VoluntaryCameraPreview({
 
       {mountCamera && (
         <View style={[styles.previewFrame, { borderColor: theme.border }]}>
-          <CameraView
-            style={styles.camera}
-            facing="front"
-            mute
-            active
-          />
+          <CameraView style={styles.camera} facing="front" mute active />
+
+          {/* Voluntary alignment guide overlay (visual cue only — no CV or recording) */}
+          <View pointerEvents="none" style={styles.guideLayer}>
+            <View style={styles.guideOval} />
+            <Text style={styles.guideHint}>Optional guide: keep glass in frame</Text>
+          </View>
+
           <View style={styles.previewOverlay}>
-            <Text style={styles.previewOverlayText}>Live mirror only · Not saved</Text>
+            <Text style={styles.previewOverlayText}>Live mirror only · Not saved or uploaded</Text>
           </View>
         </View>
       )}
 
       <Text style={[styles.privacyNote, { color: theme.textMuted }]}>
-        Voluntary accountability only: camera footage cannot verify swallowing. HydrateLoop requests
-        no microphone permission and never saves or uploads media.
+        Voluntary accountability only: no automatic motion verification is performed, because camera
+        footage cannot reliably prove swallowing. No audio, photos, or videos are saved.
       </Text>
     </Card>
   );
@@ -244,7 +264,7 @@ const styles = StyleSheet.create({
   },
   previewFrame: {
     width: '100%',
-    height: 260,
+    height: 270,
     borderRadius: Radius.md,
     overflow: 'hidden',
     borderWidth: 1,
@@ -253,6 +273,30 @@ const styles = StyleSheet.create({
   },
   camera: {
     flex: 1,
+  },
+  guideLayer: {
+    position: 'absolute',
+    inset: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  guideOval: {
+    width: 148,
+    height: 176,
+    borderRadius: 90,
+    borderWidth: 2,
+    borderColor: 'rgba(125, 211, 252, 0.78)',
+    borderStyle: 'dashed',
+  },
+  guideHint: {
+    color: '#E0F2FE',
+    fontSize: 11,
+    fontWeight: '600',
+    backgroundColor: 'rgba(15, 23, 42, 0.52)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: Radius.pill,
   },
   previewOverlay: {
     position: 'absolute',
