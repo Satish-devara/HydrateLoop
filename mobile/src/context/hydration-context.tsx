@@ -1,7 +1,17 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useColorScheme } from 'react-native';
 
 import { DEFAULT_SETTINGS, normalizeIntervalMinutes } from '@/constants/defaults';
+import { getHydrationRepository } from '@/db/client';
+import type { HydrationRepository } from '@/db/repository';
 import type {
   CheckInSource,
   HydrationCheckIn,
@@ -32,11 +42,15 @@ interface HydrationContextValue {
   nextReminderAtMs: number;
   snoozedUntilMs: number | null;
   nowMs: number;
+  isHydrated: boolean;
+  storageReady: boolean;
+  storageError: string | null;
   logCheckIn: (source?: CheckInSource) => void;
   snoozeReminder: (minutes: SnoozeMinutes) => void;
   skipReminder: (reason?: string) => void;
   togglePause: () => void;
   updateSettings: (patch: Partial<ReminderSettings>) => void;
+  resetLocalData: () => Promise<void>;
 }
 
 const HydrationContext = createContext<HydrationContextValue | null>(null);
@@ -45,46 +59,71 @@ function createId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-/**
- * Seeds a small, realistic Phase 2 session so the UI is immediately inspectable.
- * In Phase 3, this will be replaced by SQLite hydration from the local device DB.
- */
-function buildInitialSession(nowMs: number): {
-  checkIns: HydrationCheckIn[];
-  events: ReminderEvent[];
-} {
-  const twoHoursAgo = new Date(nowMs - 120 * 60 * 1000).toISOString();
-  const thirtyFiveMinAgo = new Date(nowMs - 35 * 60 * 1000).toISOString();
-
-  return {
-    checkIns: [
-      { id: 'seed-ci-1', completedAt: twoHoursAgo, source: 'reminder' },
-      { id: 'seed-ci-2', completedAt: thirtyFiveMinAgo, source: 'manual' },
-    ],
-    events: [
-      { id: 'seed-ev-1', type: 'completed', occurredAt: twoHoursAgo },
-      { id: 'seed-ev-2', type: 'completed', occurredAt: thirtyFiveMinAgo },
-    ],
-  };
-}
-
 export function HydrationProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useColorScheme();
+  const repoRef = useRef<HydrationRepository | null>(null);
+
   const [settings, setSettings] = useState<ReminderSettings>(DEFAULT_SETTINGS);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [initialSeed] = useState(() => buildInitialSession(Date.now()));
-  const [checkIns, setCheckIns] = useState<HydrationCheckIn[]>(initialSeed.checkIns);
-  const [events, setEvents] = useState<ReminderEvent[]>(initialSeed.events);
+  const [checkIns, setCheckIns] = useState<HydrationCheckIn[]>([]);
+  const [events, setEvents] = useState<ReminderEvent[]>([]);
   const [snoozedUntilMs, setSnoozedUntilMs] = useState<number | null>(null);
   const [nextReminderAtMs, setNextReminderAtMs] = useState<number>(() =>
     computeNextReminderTime(Date.now(), DEFAULT_SETTINGS.intervalMinutes),
   );
+  const [isHydrated, setIsHydrated] = useState(false);
+  const [storageReady, setStorageReady] = useState(false);
+  const [storageError, setStorageError] = useState<string | null>(null);
 
+  // Hydrate offline state from SQLite on startup
+  useEffect(() => {
+    let active = true;
+
+    (async () => {
+      try {
+        const repo = await getHydrationRepository();
+        if (!active) {
+          return;
+        }
+        if (repo) {
+          repoRef.current = repo;
+          const persisted = await repo.loadState(Date.now());
+          if (!active) {
+            return;
+          }
+          setSettings(persisted.settings);
+          setCheckIns(persisted.checkIns);
+          setEvents(persisted.events);
+          setNextReminderAtMs(persisted.nextReminderAtMs);
+          setSnoozedUntilMs(persisted.snoozedUntilMs);
+          setStorageReady(true);
+        }
+      } catch (err) {
+        if (active) {
+          setStorageError(err instanceof Error ? err.message : 'Unable to open local database.');
+        }
+      } finally {
+        if (active) {
+          setIsHydrated(true);
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Tick every second so the dashboard countdown stays live
   useEffect(() => {
     const timer = setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => clearInterval(timer);
+  }, []);
+
+  const reportPersistError = useCallback((err: unknown) => {
+    setStorageError(err instanceof Error ? err.message : 'Failed to save change locally.');
   }, []);
 
   const resolvedColorScheme: 'light' | 'dark' =
@@ -98,6 +137,7 @@ export function HydrationProvider({ children }: { children: React.ReactNode }) {
     (source: CheckInSource = 'manual') => {
       const ts = Date.now();
       const iso = new Date(ts).toISOString();
+      const nextTs = computeNextReminderTime(ts, settings.intervalMinutes);
       const newCheckIn: HydrationCheckIn = {
         id: createId('ci'),
         completedAt: iso,
@@ -112,41 +152,57 @@ export function HydrationProvider({ children }: { children: React.ReactNode }) {
       setCheckIns((prev) => [newCheckIn, ...prev]);
       setEvents((prev) => [newEvent, ...prev]);
       setSnoozedUntilMs(null);
-      setNextReminderAtMs(computeNextReminderTime(ts, settings.intervalMinutes));
+      setNextReminderAtMs(nextTs);
       setNowMs(ts);
+
+      repoRef.current?.recordCheckIn(newCheckIn, newEvent, nextTs).catch(reportPersistError);
     },
-    [settings.intervalMinutes],
+    [settings.intervalMinutes, reportPersistError],
   );
 
-  const snoozeReminder = useCallback((minutes: SnoozeMinutes) => {
-    const ts = Date.now();
-    const nextTs = computeNextReminderTime(ts, minutes);
-    const iso = new Date(ts).toISOString();
+  const snoozeReminder = useCallback(
+    (minutes: SnoozeMinutes) => {
+      const ts = Date.now();
+      const nextTs = computeNextReminderTime(ts, minutes);
+      const iso = new Date(ts).toISOString();
+      const newEvent: ReminderEvent = {
+        id: createId('ev'),
+        type: 'snoozed',
+        occurredAt: iso,
+        snoozeMinutes: minutes,
+      };
 
-    setEvents((prev) => [
-      { id: createId('ev'), type: 'snoozed', occurredAt: iso, snoozeMinutes: minutes },
-      ...prev,
-    ]);
-    setSnoozedUntilMs(nextTs);
-    setNextReminderAtMs(nextTs);
-    setNowMs(ts);
-  }, []);
+      setEvents((prev) => [newEvent, ...prev]);
+      setSnoozedUntilMs(nextTs);
+      setNextReminderAtMs(nextTs);
+      setNowMs(ts);
+
+      repoRef.current?.recordEvent(newEvent, nextTs, nextTs).catch(reportPersistError);
+    },
+    [reportPersistError],
+  );
 
   const skipReminder = useCallback(
     (reason?: string) => {
       const ts = Date.now();
       const iso = new Date(ts).toISOString();
+      const nextTs = computeNextReminderTime(ts, settings.intervalMinutes);
       const cleanReason = reason?.trim() || undefined;
+      const newEvent: ReminderEvent = {
+        id: createId('ev'),
+        type: 'skipped',
+        occurredAt: iso,
+        reason: cleanReason,
+      };
 
-      setEvents((prev) => [
-        { id: createId('ev'), type: 'skipped', occurredAt: iso, reason: cleanReason },
-        ...prev,
-      ]);
+      setEvents((prev) => [newEvent, ...prev]);
       setSnoozedUntilMs(null);
-      setNextReminderAtMs(computeNextReminderTime(ts, settings.intervalMinutes));
+      setNextReminderAtMs(nextTs);
       setNowMs(ts);
+
+      repoRef.current?.recordEvent(newEvent, nextTs, null).catch(reportPersistError);
     },
-    [settings.intervalMinutes],
+    [settings.intervalMinutes, reportPersistError],
   );
 
   const togglePause = useCallback(() => {
@@ -155,36 +211,85 @@ export function HydrationProvider({ children }: { children: React.ReactNode }) {
 
     setSettings((prev) => {
       const nextPaused = !prev.isPaused;
-      setEvents((evPrev) => [
-        { id: createId('ev'), type: nextPaused ? 'paused' : 'resumed', occurredAt: iso },
-        ...evPrev,
-      ]);
+      const nextSettings: ReminderSettings = { ...prev, isPaused: nextPaused };
+      const nextSnooze = nextPaused ? snoozedUntilMs : null;
+      const nextTarget = nextPaused
+        ? nextReminderAtMs
+        : computeNextReminderTime(ts, prev.intervalMinutes);
+      const newEvent: ReminderEvent = {
+        id: createId('ev'),
+        type: nextPaused ? 'paused' : 'resumed',
+        occurredAt: iso,
+      };
+
+      setEvents((evPrev) => [newEvent, ...evPrev]);
       if (!nextPaused) {
         setSnoozedUntilMs(null);
-        setNextReminderAtMs(computeNextReminderTime(ts, prev.intervalMinutes));
+        setNextReminderAtMs(nextTarget);
       }
-      return { ...prev, isPaused: nextPaused };
+
+      const repo = repoRef.current;
+      if (repo) {
+        repo
+          .saveSettings(nextSettings, nextTarget, nextSnooze)
+          .then(() => repo.recordEvent(newEvent, nextTarget, nextSnooze))
+          .catch(reportPersistError);
+      }
+
+      return nextSettings;
     });
     setNowMs(ts);
-  }, []);
+  }, [nextReminderAtMs, snoozedUntilMs, reportPersistError]);
 
-  const updateSettings = useCallback((patch: Partial<ReminderSettings>) => {
+  const updateSettings = useCallback(
+    (patch: Partial<ReminderSettings>) => {
+      const ts = Date.now();
+      setSettings((prev) => {
+        const next: ReminderSettings = {
+          ...prev,
+          ...patch,
+          intervalMinutes:
+            patch.intervalMinutes !== undefined
+              ? normalizeIntervalMinutes(patch.intervalMinutes)
+              : prev.intervalMinutes,
+        };
+        const shouldResetTimer = patch.intervalMinutes !== undefined && !next.isPaused;
+        const nextTarget = shouldResetTimer
+          ? computeNextReminderTime(ts, next.intervalMinutes)
+          : nextReminderAtMs;
+        const nextSnooze = shouldResetTimer ? null : snoozedUntilMs;
+
+        if (shouldResetTimer) {
+          setSnoozedUntilMs(null);
+          setNextReminderAtMs(nextTarget);
+        }
+
+        repoRef.current?.saveSettings(next, nextTarget, nextSnooze).catch(reportPersistError);
+        return next;
+      });
+      setNowMs(ts);
+    },
+    [nextReminderAtMs, snoozedUntilMs, reportPersistError],
+  );
+
+  const resetLocalData = useCallback(async () => {
     const ts = Date.now();
-    setSettings((prev) => {
-      const next: ReminderSettings = {
-        ...prev,
-        ...patch,
-        intervalMinutes:
-          patch.intervalMinutes !== undefined
-            ? normalizeIntervalMinutes(patch.intervalMinutes)
-            : prev.intervalMinutes,
-      };
-      if (patch.intervalMinutes !== undefined && !next.isPaused) {
-        setSnoozedUntilMs(null);
-        setNextReminderAtMs(computeNextReminderTime(ts, next.intervalMinutes));
-      }
-      return next;
-    });
+    const repo = repoRef.current;
+    if (repo) {
+      const fresh = await repo.clearAllData(ts);
+      setSettings(fresh.settings);
+      setCheckIns(fresh.checkIns);
+      setEvents(fresh.events);
+      setNextReminderAtMs(fresh.nextReminderAtMs);
+      setSnoozedUntilMs(fresh.snoozedUntilMs);
+      setStorageError(null);
+    } else {
+      setSettings(DEFAULT_SETTINGS);
+      setCheckIns([]);
+      setEvents([]);
+      setNextReminderAtMs(computeNextReminderTime(ts, DEFAULT_SETTINGS.intervalMinutes));
+      setSnoozedUntilMs(null);
+    }
     setNowMs(ts);
   }, []);
 
@@ -215,11 +320,15 @@ export function HydrationProvider({ children }: { children: React.ReactNode }) {
       nextReminderAtMs,
       snoozedUntilMs,
       nowMs,
+      isHydrated,
+      storageReady,
+      storageError,
       logCheckIn,
       snoozeReminder,
       skipReminder,
       togglePause,
       updateSettings,
+      resetLocalData,
     }),
     [
       settings,
@@ -234,11 +343,15 @@ export function HydrationProvider({ children }: { children: React.ReactNode }) {
       nextReminderAtMs,
       snoozedUntilMs,
       nowMs,
+      isHydrated,
+      storageReady,
+      storageError,
       logCheckIn,
       snoozeReminder,
       skipReminder,
       togglePause,
       updateSettings,
+      resetLocalData,
     ],
   );
 

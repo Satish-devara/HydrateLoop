@@ -32,7 +32,7 @@ function getEventMeta(event: ReminderEvent): { label: string; detail: string } {
 
 export default function HistoryScreen() {
   const theme = useTheme();
-  const { todayEvents } = useHydration();
+  const { todayEvents, storageReady } = useHydration();
 
   const completedCount = todayEvents.filter((e) => e.type === 'completed').length;
   const snoozedCount = todayEvents.filter((e) => e.type === 'snoozed').length;
@@ -117,8 +117,9 @@ export default function HistoryScreen() {
 
           <Card style={[styles.noteCard, { backgroundColor: theme.backgroundElement }]}>
             <Text style={[styles.noteText, { color: theme.textMuted }]}>
-              Phase 2 shows in-memory session data (with 2 sample check-ins). Phase 3 connects this
-              timeline to offline SQLite storage.
+              {storageReady
+                ? 'Stored offline in local SQLite on your device. Only timestamps and event types are saved.'
+                : 'Running without native SQLite (e.g., web preview). Changes stay in memory for this session.'}
             </Text>
           </Card>
         </View>

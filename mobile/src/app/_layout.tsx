@@ -11,12 +11,14 @@ SplashScreen.preventAutoHideAsync().catch(() => {
 });
 
 function RootNavigator() {
-  const { resolvedColorScheme } = useHydration();
+  const { resolvedColorScheme, isHydrated } = useHydration();
   const theme = useTheme();
 
   useEffect(() => {
-    SplashScreen.hideAsync().catch(() => {});
-  }, []);
+    if (isHydrated) {
+      SplashScreen.hideAsync().catch(() => {});
+    }
+  }, [isHydrated]);
 
   const navigationTheme =
     resolvedColorScheme === 'dark'

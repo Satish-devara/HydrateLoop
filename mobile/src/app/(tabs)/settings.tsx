@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -32,7 +33,8 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
 
 export default function SettingsScreen() {
   const theme = useTheme();
-  const { settings, updateSettings, togglePause } = useHydration();
+  const { settings, updateSettings, togglePause, isHydrated, storageReady, storageError, resetLocalData } =
+    useHydration();
 
   const [activeStart, setActiveStart] = useState(settings.activeStartTime);
   const [activeEnd, setActiveEnd] = useState(settings.activeEndTime);
@@ -40,6 +42,24 @@ export default function SettingsScreen() {
   const [quietEnd, setQuietEnd] = useState(settings.quietEndTime);
   const [emailInput, setEmailInput] = useState(settings.otpEmail ?? '');
   const [feedback, setFeedback] = useState<{ text: string; isError: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!isHydrated) {
+      return;
+    }
+    setActiveStart(settings.activeStartTime);
+    setActiveEnd(settings.activeEndTime);
+    setQuietStart(settings.quietStartTime);
+    setQuietEnd(settings.quietEndTime);
+    setEmailInput(settings.otpEmail ?? '');
+  }, [
+    isHydrated,
+    settings.activeStartTime,
+    settings.activeEndTime,
+    settings.quietStartTime,
+    settings.quietEndTime,
+    settings.otpEmail,
+  ]);
 
   const showFeedback = (text: string, isError = false) => {
     setFeedback({ text, isError });
@@ -359,6 +379,39 @@ export default function SettingsScreen() {
             </View>
           </Card>
 
+          <Card style={styles.card}>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>Local Offline Storage</Text>
+            <Text style={[styles.helper, { color: storageError ? theme.danger : theme.textSecondary }]}>
+              {storageError
+                ? `Storage warning: ${storageError}`
+                : storageReady
+                  ? 'SQLite database active on device. Check-ins, snoozes, skips, and settings persist offline.'
+                  : 'Native SQLite unavailable in this environment (session memory only).'}
+            </Text>
+            <Pressable
+              onPress={() =>
+                Alert.alert(
+                  'Reset Local Data?',
+                  'This removes all saved check-ins, snoozes, skips, and restores default settings on this device.',
+                  [
+                    { text: 'Cancel', style: 'cancel' },
+                    {
+                      text: 'Reset',
+                      style: 'destructive',
+                      onPress: () => {
+                        resetLocalData()
+                          .then(() => showFeedback('Local data reset to defaults.'))
+                          .catch(() => showFeedback('Could not reset local data.', true));
+                      },
+                    },
+                  ],
+                )
+              }
+              style={[styles.resetBtn, { backgroundColor: theme.dangerSoft }]}>
+              <Text style={[styles.resetBtnText, { color: theme.danger }]}>Reset Local Data</Text>
+            </Pressable>
+          </Card>
+
           <Card style={[styles.card, { backgroundColor: theme.accentSoft, borderColor: 'transparent' }]}>
             <Text style={[styles.rowLabel, { color: theme.accentText }]}>Device Control Promise</Text>
             <Text style={[styles.helper, { color: theme.textSecondary }]}>
@@ -525,6 +578,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   saveBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  resetBtn: {
+    paddingVertical: 11,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+  },
+  resetBtnText: {
     fontSize: 14,
     fontWeight: '700',
   },
