@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Card } from '@/components/card';
+import { VoluntaryCameraPreview } from '@/components/voluntary-camera-preview';
 import { SNOOZE_OPTIONS_MINUTES } from '@/constants/defaults';
 import { MaxContentWidth, Radius, Spacing } from '@/constants/theme';
 import { useHydration } from '@/context/hydration-context';
@@ -16,9 +17,10 @@ export default function CheckInScreen() {
 
   const [showUnavailableOptions, setShowUnavailableOptions] = useState(false);
   const [skipReason, setSkipReason] = useState('');
+  const [previewOpened, setPreviewOpened] = useState(false);
 
   const handleConfirmDrink = () => {
-    logCheckIn(settings.cameraPreviewEnabled ? 'camera_preview_confirmed' : 'reminder');
+    logCheckIn(previewOpened ? 'camera_preview_confirmed' : 'reminder');
     router.back();
   };
 
@@ -46,27 +48,11 @@ export default function CheckInScreen() {
           </Text>
         </Card>
 
-        {/* Camera preview slot — wired to live Expo Camera in Phase 5 */}
-        <Card
-          style={[
-            styles.cameraPlaceholder,
-            { backgroundColor: theme.backgroundElement, borderColor: theme.border },
-          ]}>
-          <View style={[styles.cameraBadge, { backgroundColor: theme.accentSoft }]}>
-            <Text style={[styles.cameraBadgeText, { color: theme.accentText }]}>
-              {settings.cameraPreviewEnabled ? 'Camera Preview Ready (Phase 5)' : 'Camera Preview Off'}
-            </Text>
-          </View>
-          <Text style={[styles.cameraText, { color: theme.textSecondary }]}>
-            {settings.cameraPreviewEnabled
-              ? 'Live camera preview will mount here in Phase 5 and stop immediately when this screen closes or backgrounds.'
-              : 'Optional live preview is turned off. Enable it in Settings if you want a mirror-style check-in.'}
-          </Text>
-          <Text style={[styles.cameraPrivacy, { color: theme.textMuted }]}>
-            Privacy note: Camera footage cannot verify swallowing. No photos, videos, or audio are
-            recorded, saved, or uploaded.
-          </Text>
-        </Card>
+        {/* Optional live camera preview (never records, saves, or uploads) */}
+        <VoluntaryCameraPreview
+          settingEnabled={settings.cameraPreviewEnabled}
+          onPreviewOpened={() => setPreviewOpened(true)}
+        />
 
         {/* Primary Confirm CTA */}
         <Pressable

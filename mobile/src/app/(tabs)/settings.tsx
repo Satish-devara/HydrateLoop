@@ -342,7 +342,7 @@ export default function SettingsScreen() {
               <View style={styles.switchTextCol}>
                 <Text style={[styles.rowLabel, { color: theme.text }]}>Camera Check-In Preview</Text>
                 <Text style={[styles.helper, { color: theme.textMuted }]}>
-                  Live preview only in Phase 5 — never records, saves, or uploads media
+                  Optional live mirror preview on Check-In — never records, saves, or uploads media
                 </Text>
               </View>
               <Switch

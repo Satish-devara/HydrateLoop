@@ -20,7 +20,8 @@
       },
       "predictiveBackGestureEnabled": false,
       "permissions": [
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.CAMERA"
       ],
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
@@ -52,6 +53,15 @@
         "expo-notifications",
         {
           "color": "#0284C7"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow HydrateLoop to show an optional live camera preview during voluntary water check-ins. No photos or videos are saved or uploaded.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": false
         }
       ]
     ],
