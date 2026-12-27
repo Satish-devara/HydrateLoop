@@ -1,18 +1,77 @@
-import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useColorScheme } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
 
-import { AnimatedSplashOverlay } from '@/components/animated-icon';
-import AppTabs from '@/components/app-tabs';
+import { HydrationProvider, useHydration } from '@/context/hydration-context';
+import { useTheme } from '@/hooks/use-theme';
 
-SplashScreen.preventAutoHideAsync();
+SplashScreen.preventAutoHideAsync().catch(() => {
+  // Ignore if already hidden during fast refresh
+});
 
-export default function TabLayout() {
-  const colorScheme = useColorScheme();
+function RootNavigator() {
+  const { resolvedColorScheme } = useHydration();
+  const theme = useTheme();
+
+  useEffect(() => {
+    SplashScreen.hideAsync().catch(() => {});
+  }, []);
+
+  const navigationTheme =
+    resolvedColorScheme === 'dark'
+      ? {
+          ...DarkTheme,
+          colors: {
+            ...DarkTheme.colors,
+            background: theme.background,
+            card: theme.tabBar,
+            border: theme.borderSubtle,
+            text: theme.text,
+            primary: theme.accent,
+          },
+        }
+      : {
+          ...DefaultTheme,
+          colors: {
+            ...DefaultTheme.colors,
+            background: theme.background,
+            card: theme.tabBar,
+            border: theme.borderSubtle,
+            text: theme.text,
+            primary: theme.accent,
+          },
+        };
+
   return (
-    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-      <AnimatedSplashOverlay />
-      <AppTabs />
+    <ThemeProvider value={navigationTheme}>
+      <StatusBar style={resolvedColorScheme === 'dark' ? 'light' : 'dark'} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: theme.background },
+        }}>
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="check-in"
+          options={{
+            presentation: 'modal',
+            headerShown: true,
+            title: 'Hydration Check-In',
+            headerStyle: { backgroundColor: theme.backgroundElement },
+            headerTintColor: theme.text,
+            headerShadowVisible: false,
+          }}
+        />
+      </Stack>
     </ThemeProvider>
+  );
+}
+
+export default function RootLayout() {
+  return (
+    <HydrationProvider>
+      <RootNavigator />
+    </HydrationProvider>
   );
 }
