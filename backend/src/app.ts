@@ -4,15 +4,18 @@ import helmet from 'helmet';
 
 import type { AppConfig } from './config/env.ts';
 import { errorHandler } from './middleware/errorHandler.ts';
+import { createAiRouter } from './routes/ai.ts';
 import { createHealthRouter } from './routes/health.ts';
 import { createOtpRouter } from './routes/otp.ts';
 import { createEmailService, type EmailService } from './services/emailService.ts';
+import { createGeminiService, type GeminiService } from './services/geminiService.ts';
 import { OtpService } from './services/otpService.ts';
 
 export interface CreateAppOptions {
   config: AppConfig;
   emailService?: EmailService;
   otpService?: OtpService;
+  geminiService?: GeminiService;
 }
 
 export function createApp(options: CreateAppOptions): Express {
@@ -21,6 +24,7 @@ export function createApp(options: CreateAppOptions): Express {
 
   const otpService = options.otpService ?? new OtpService(config.otpHmacSecret);
   const emailService = options.emailService ?? createEmailService(config);
+  const geminiService = options.geminiService ?? createGeminiService(config);
 
   // Security headers & compact JSON limit
   app.use(helmet());
@@ -40,6 +44,7 @@ export function createApp(options: CreateAppOptions): Express {
 
   app.use('/health', createHealthRouter());
   app.use('/api/otp', createOtpRouter(otpService, emailService));
+  app.use('/api/ai', createAiRouter(geminiService));
 
   app.use((_req, res) => {
     res.status(404).json({ error: 'Not found.' });

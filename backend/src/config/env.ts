@@ -12,6 +12,7 @@ const EnvSchema = z.object({
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().default('HydrateLoop <onboarding@resend.dev>'),
   GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().trim().min(1).default('gemini-3.8-flash'),
 });
 
 export interface AppConfig {
@@ -22,6 +23,7 @@ export interface AppConfig {
   resendApiKey: string | null;
   emailFrom: string;
   geminiApiKey: string | null;
+  geminiModel: string;
 }
 
 export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -53,5 +55,6 @@ export function loadConfig(rawEnv: NodeJS.ProcessEnv = process.env): AppConfig {
     resendApiKey: data.RESEND_API_KEY?.trim() || null,
     emailFrom: data.EMAIL_FROM,
     geminiApiKey: data.GEMINI_API_KEY?.trim() || null,
+    geminiModel: data.GEMINI_MODEL,
   };
 }

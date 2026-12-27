@@ -2,7 +2,7 @@ import React from 'react';
 import { StyleSheet, View, type ColorValue } from 'react-native';
 
 interface TabIconProps {
-  name: 'dashboard' | 'history' | 'settings';
+  name: 'dashboard' | 'history' | 'insights' | 'settings';
   color: ColorValue;
 }
 
@@ -26,6 +26,15 @@ export function TabIcon({ name, color }: TabIconProps) {
         <View style={[styles.bar, styles.barShort, { backgroundColor: color }]} />
         <View style={[styles.bar, styles.barTall, { backgroundColor: color }]} />
         <View style={[styles.bar, styles.barMid, { backgroundColor: color }]} />
+      </View>
+    );
+  }
+
+  if (name === 'insights') {
+    return (
+      <View style={styles.box}>
+        <View style={[styles.diamond, { borderColor: color }]} />
+        <View style={[styles.diamondDot, { backgroundColor: color }]} />
       </View>
     );
   }
@@ -88,6 +97,19 @@ const styles = StyleSheet.create({
   },
   barMid: {
     height: 13,
+  },
+  diamond: {
+    width: 14,
+    height: 14,
+    borderWidth: 2,
+    borderRadius: 3,
+    transform: [{ rotate: '45deg' }],
+    position: 'absolute',
+  },
+  diamondDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
   },
   settingsCol: {
     gap: 5,

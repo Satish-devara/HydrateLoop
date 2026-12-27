@@ -1,3 +1,5 @@
+import type { DailyAiStatsPayload, WeeklyAiStatsPayload } from '@/utils/aiStats';
+
 export interface ApiSuccess<T> {
   ok: true;
   data: T;
@@ -27,7 +29,14 @@ export interface OtpVerifyResponse {
   skipConfirmedAt: string;
 }
 
-const REQUEST_TIMEOUT_MS = 6000;
+export interface AiTextResponse {
+  text: string;
+  provider: 'gemini' | 'local_fallback';
+  model: string;
+  disclaimer: string;
+}
+
+const REQUEST_TIMEOUT_MS = 10000;
 
 /**
  * Returns the configured optional backend base URL without trailing slash.
@@ -90,4 +99,27 @@ export function verifySkipOtp(
   code: string,
 ): Promise<ApiResult<OtpVerifyResponse>> {
   return postJson<OtpVerifyResponse>('/api/otp/verify', { challengeId, email, code });
+}
+
+export function fetchDailySummary(stats: DailyAiStatsPayload): Promise<ApiResult<AiTextResponse>> {
+  return postJson<AiTextResponse>('/api/ai/daily-summary', stats);
+}
+
+export function fetchWeeklyAnalysis(
+  stats: WeeklyAiStatsPayload,
+): Promise<ApiResult<AiTextResponse>> {
+  return postJson<AiTextResponse>('/api/ai/weekly-analysis', stats);
+}
+
+export function fetchReminderSuggestions(
+  stats: DailyAiStatsPayload & { recentSkipReasons: string[] },
+): Promise<ApiResult<AiTextResponse>> {
+  return postJson<AiTextResponse>('/api/ai/suggestions', stats);
+}
+
+export function sendHabitChat(
+  message: string,
+  context: DailyAiStatsPayload,
+): Promise<ApiResult<AiTextResponse>> {
+  return postJson<AiTextResponse>('/api/ai/chat', { message, context });
 }
