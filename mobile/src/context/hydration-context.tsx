@@ -7,11 +7,19 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { useColorScheme } from 'react-native';
+import { AppState, useColorScheme } from 'react-native';
 
 import { DEFAULT_SETTINGS, normalizeIntervalMinutes } from '@/constants/defaults';
 import { getHydrationRepository } from '@/db/client';
 import type { HydrationRepository } from '@/db/repository';
+import {
+  configureNotificationHandler,
+  getNotificationPermissionState,
+  requestNotificationPermission,
+  sendTestNotification,
+  syncScheduledNotifications,
+  type NotificationPermissionState,
+} from '@/notifications/service';
 import type {
   CheckInSource,
   HydrationCheckIn,
@@ -45,6 +53,10 @@ interface HydrationContextValue {
   isHydrated: boolean;
   storageReady: boolean;
   storageError: string | null;
+  notificationPermission: NotificationPermissionState;
+  scheduledNotificationCount: number;
+  enableNotifications: () => Promise<NotificationPermissionState>;
+  triggerTestNotification: () => Promise<boolean>;
   logCheckIn: (source?: CheckInSource) => void;
   snoozeReminder: (minutes: SnoozeMinutes) => void;
   skipReminder: (reason?: string) => void;
@@ -74,6 +86,18 @@ export function HydrationProvider({ children }: { children: React.ReactNode }) {
   const [isHydrated, setIsHydrated] = useState(false);
   const [storageReady, setStorageReady] = useState(false);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [notificationPermission, setNotificationPermission] =
+    useState<NotificationPermissionState>('undetermined');
+  const [scheduledNotificationCount, setScheduledNotificationCount] = useState(0);
+  const [foregroundSyncTick, setForegroundSyncTick] = useState(0);
+
+  // Configure foreground notification display and inspect permission on mount
+  useEffect(() => {
+    configureNotificationHandler();
+    getNotificationPermissionState()
+      .then(setNotificationPermission)
+      .catch(() => setNotificationPermission('unavailable'));
+  }, []);
 
   // Hydrate offline state from SQLite on startup
   useEffect(() => {
@@ -120,6 +144,55 @@ export function HydrationProvider({ children }: { children: React.ReactNode }) {
       setNowMs(Date.now());
     }, 1000);
     return () => clearInterval(timer);
+  }, []);
+
+  // Re-check permissions and refresh rolling schedule whenever the app returns to foreground
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        setNowMs(Date.now());
+        getNotificationPermissionState()
+          .then(setNotificationPermission)
+          .catch(() => {});
+        setForegroundSyncTick((n) => n + 1);
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  // Keep OS notification queue reconciled with current settings, snooze, and pause state
+  useEffect(() => {
+    if (!isHydrated) {
+      return;
+    }
+
+    let active = true;
+    syncScheduledNotifications(settings, nextReminderAtMs, snoozedUntilMs)
+      .then((count) => {
+        if (active) {
+          setScheduledNotificationCount(count);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setScheduledNotificationCount(0);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [isHydrated, settings, nextReminderAtMs, snoozedUntilMs, notificationPermission, foregroundSyncTick]);
+
+  const enableNotifications = useCallback(async () => {
+    const state = await requestNotificationPermission();
+    setNotificationPermission(state);
+    setForegroundSyncTick((n) => n + 1);
+    return state;
+  }, []);
+
+  const triggerTestNotification = useCallback(async () => {
+    return sendTestNotification();
   }, []);
 
   const reportPersistError = useCallback((err: unknown) => {
@@ -323,6 +396,10 @@ export function HydrationProvider({ children }: { children: React.ReactNode }) {
       isHydrated,
       storageReady,
       storageError,
+      notificationPermission,
+      scheduledNotificationCount,
+      enableNotifications,
+      triggerTestNotification,
       logCheckIn,
       snoozeReminder,
       skipReminder,
@@ -346,6 +423,10 @@ export function HydrationProvider({ children }: { children: React.ReactNode }) {
       isHydrated,
       storageReady,
       storageError,
+      notificationPermission,
+      scheduledNotificationCount,
+      enableNotifications,
+      triggerTestNotification,
       logCheckIn,
       snoozeReminder,
       skipReminder,

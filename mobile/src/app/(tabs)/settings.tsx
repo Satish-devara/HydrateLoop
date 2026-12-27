@@ -33,8 +33,19 @@ const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
 
 export default function SettingsScreen() {
   const theme = useTheme();
-  const { settings, updateSettings, togglePause, isHydrated, storageReady, storageError, resetLocalData } =
-    useHydration();
+  const {
+    settings,
+    updateSettings,
+    togglePause,
+    isHydrated,
+    storageReady,
+    storageError,
+    notificationPermission,
+    scheduledNotificationCount,
+    enableNotifications,
+    triggerTestNotification,
+    resetLocalData,
+  } = useHydration();
 
   const [activeStart, setActiveStart] = useState(settings.activeStartTime);
   const [activeEnd, setActiveEnd] = useState(settings.activeEndTime);
@@ -379,6 +390,70 @@ export default function SettingsScreen() {
             </View>
           </Card>
 
+          {/* Notifications & Android Reliability */}
+          <Card style={styles.card}>
+            <Text style={[styles.sectionTitle, { color: theme.text }]}>Notifications</Text>
+            <Text style={[styles.helper, { color: theme.textSecondary }]}>
+              Permission:{' '}
+              {notificationPermission === 'granted'
+                ? 'Enabled'
+                : notificationPermission === 'denied'
+                  ? 'Blocked in Android Settings'
+                  : notificationPermission === 'unavailable'
+                    ? 'Unavailable in this environment'
+                    : 'Not requested yet'}{' '}
+              · {scheduledNotificationCount} upcoming reminder
+              {scheduledNotificationCount === 1 ? '' : 's'}
+            </Text>
+
+            {notificationPermission !== 'granted' && notificationPermission !== 'unavailable' && (
+              <Pressable
+                onPress={() => {
+                  enableNotifications()
+                    .then((state) => {
+                      if (state === 'granted') {
+                        showFeedback('Notifications enabled and schedule synced.');
+                      } else {
+                        showFeedback('Allow notifications in Android Settings to receive reminders.', true);
+                      }
+                    })
+                    .catch(() => showFeedback('Could not request notification permission.', true));
+                }}
+                style={[styles.inlineActionBtn, { backgroundColor: theme.accent }]}>
+                <Text style={[styles.inlineBtnText, { color: theme.onAccent }]}>
+                  Enable Notifications
+                </Text>
+              </Pressable>
+            )}
+
+            {notificationPermission === 'granted' && (
+              <Pressable
+                onPress={() => {
+                  triggerTestNotification()
+                    .then((ok) =>
+                      showFeedback(
+                        ok
+                          ? 'Test reminder scheduled — arrives in 3 seconds.'
+                          : 'Could not schedule test reminder.',
+                        !ok,
+                      ),
+                    )
+                    .catch(() => showFeedback('Could not schedule test reminder.', true));
+                }}
+                style={[styles.saveBtn, { backgroundColor: theme.accentSoft }]}>
+                <Text style={[styles.saveBtnText, { color: theme.accentText }]}>
+                  Send Test Notification (3s)
+                </Text>
+              </Pressable>
+            )}
+
+            <Text style={[styles.helper, { color: theme.textMuted }]}>
+              OnePlus 11 tip: if OxygenOS delays reminders, set Battery usage to Unrestricted under
+              Settings → Apps → HydrateLoop (or Expo Go).
+            </Text>
+          </Card>
+
+          {/* Local Offline Storage */}
           <Card style={styles.card}>
             <Text style={[styles.sectionTitle, { color: theme.text }]}>Local Offline Storage</Text>
             <Text style={[styles.helper, { color: storageError ? theme.danger : theme.textSecondary }]}>
@@ -573,6 +648,11 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   saveBtn: {
+    paddingVertical: 11,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+  },
+  inlineActionBtn: {
     paddingVertical: 11,
     borderRadius: Radius.md,
     alignItems: 'center',
